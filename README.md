@@ -16,6 +16,7 @@ AI Autoland fully automates the post-review workflow for pull requests. When you
 - Waiting for GitHub checks completion
 - Automatic commit and push of fixes
 - Automatic merge decision and execution
+- Project hooks for loop start/end custom commands
 - Two Operation Modes:
   - Single Mode: Processes only one PR
   - Watch Mode: Continuously monitors and processes new PRs
@@ -54,6 +55,42 @@ autoland
 ## Repository-specific instructions
 
 Place an `AUTOLAND.md` file in the target repository to share project-specific guidance (coding standards, edge cases, required checks, etc.). Its content is passed to the coding agent together with the review context when requesting fixes.
+
+## Project hooks
+
+Place an `AUTOLAND.hooks.toml` file in the repository root to run custom commands at loop boundaries.
+
+- `hooks_enabled`: Enable/disable all hooks for this project
+- `event = "loop_start"`: Run before each processing loop starts
+- `event = "loop_end"`: Run after each processing loop ends (always executed by `finally`)
+- `on_error = "continue" | "abort"`: Continue or stop autoland when hook fails
+
+```toml
+version = 1
+hooks_enabled = true
+
+[[hooks]]
+name = "pre-loop"
+event = "loop_start"
+enabled = true
+command = ["./scripts/pre_loop.sh"]
+timeout_sec = 30
+on_error = "continue"
+
+[[hooks]]
+name = "post-loop"
+event = "loop_end"
+enabled = true
+command = ["./scripts/post_loop.sh"]
+timeout_sec = 30
+on_error = "continue"
+```
+
+Hook commands receive these environment variables:
+- `AUTOLAND_HOOK_EVENT`
+- `AUTOLAND_HOOK_LOOP_INDEX`
+- `AUTOLAND_HOOK_RESULT` (`started`, `pushed`, `no_change`, `merged`, `unexpected_response`, `error`)
+- `AUTOLAND_HOOK_PR_NUMBER`
 
 ## Workflow
 

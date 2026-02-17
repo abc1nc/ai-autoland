@@ -14,6 +14,7 @@ Autolandは、プルリクエストのレビュー後ワークフローを完全
 - GitHub checksの完了待機
 - 修正内容の自動コミット・プッシュ
 - マージ可否の自動判定とマージ実行
+- ループ開始/終了で任意コマンドを実行できるプロジェクトフック
 - 2つの動作モード:
   - 単発モード: 1つのPRのみを処理
   - Watchモード: 継続的に新しいPRを監視・処理
@@ -52,6 +53,42 @@ autoland
 ## リポジトリ固有の指示
 
 対象リポジトリに `AUTOLAND.md` を配置すると、プロジェクト固有の方針（コーディング規約、注意すべきケース、必要な確認事項など）を修正依頼時にエージェントへ渡せます。レビューコンテキストと一緒に送信されます。
+
+## プロジェクトフック
+
+リポジトリルートに `AUTOLAND.hooks.toml` を配置すると、ループ境界で追加コマンドを実行できます。
+
+- `hooks_enabled`: このプロジェクトでフック全体を有効/無効にする
+- `event = "loop_start"`: 各処理ループ開始前に実行
+- `event = "loop_end"`: 各処理ループ終了後に実行（`finally` で必ず実行）
+- `on_error = "continue" | "abort"`: フック失敗時に継続するか停止するか
+
+```toml
+version = 1
+hooks_enabled = true
+
+[[hooks]]
+name = "pre-loop"
+event = "loop_start"
+enabled = true
+command = ["./scripts/pre_loop.sh"]
+timeout_sec = 30
+on_error = "continue"
+
+[[hooks]]
+name = "post-loop"
+event = "loop_end"
+enabled = true
+command = ["./scripts/post_loop.sh"]
+timeout_sec = 30
+on_error = "continue"
+```
+
+フックコマンドには以下の環境変数が渡されます。
+- `AUTOLAND_HOOK_EVENT`
+- `AUTOLAND_HOOK_LOOP_INDEX`
+- `AUTOLAND_HOOK_RESULT` (`started`, `pushed`, `no_change`, `merged`, `unexpected_response`, `error`)
+- `AUTOLAND_HOOK_PR_NUMBER`
 
 ## 動作フロー
 

@@ -1,9 +1,11 @@
 import json
 import locale as locale_module
 import logging
+import os
 import re
 import subprocess
 import time
+import tomllib
 from pathlib import Path
 from typing import Dict, List, Optional, Sequence
 
@@ -22,6 +24,10 @@ class AutolandService:
     LONG_HTML_COMMENT_PATTERN = re.compile(r'<!--.{100,}?-->')
 
     GH_COMMAND = "gh"
+    HOOKS_CONFIG_FILE = "AUTOLAND.hooks.toml"
+    HOOK_EVENTS = {"loop_start", "loop_end"}
+    HOOK_ERROR_POLICIES = {"continue", "abort"}
+    DEFAULT_HOOK_TIMEOUT_SEC = 30
 
     AGENT_CONFIGS = {
         "codex": {
@@ -80,6 +86,7 @@ class AutolandService:
         self.locale = loc
 
         self.authenticated_user = None
+        self.project_hooks = {"enabled": False, "hooks": [], "path": None}
 
     def log_pr(self, level: int, pr_number: int, msg: str, *args) -> None:
         """
@@ -113,62 +120,90 @@ class AutolandService:
         if project_instructions:
             self.log_pr(logging.INFO, pr_number, _("Loaded project instructions from AUTOLAND.md"))
 
+        self.project_hooks = self.load_project_hooks()
+        if self.project_hooks["path"] and self.project_hooks["enabled"]:
+            self.log_pr(logging.INFO, pr_number, _("Loaded hook settings from AUTOLAND.hooks.toml"))
+        elif self.project_hooks["path"] and not self.project_hooks["enabled"]:
+            self.log_pr(logging.INFO, pr_number, _("Project hooks are disabled in AUTOLAND.hooks.toml"))
+
+        loop_index = 0
         while True:
-            self.log_pr(logging.INFO, pr_number, _("Starting to wait for checks completion"))
-            self.wait_for_checks_completion(pr_number)
-
-            pr_data = self.fetch_pr_data(pr_number)
-            timeline = self.format_pr_timeline(pr_data)
-
-            context_blocks = []
-            if project_instructions:
-                context_blocks.append(
-                    "IMPORTANT: Follow these project-specific instructions:\n\n"
-                    + project_instructions
-                    + "\n\n--- END OF PROJECT INSTRUCTIONS ---"
-                )
-            context_blocks.append(timeline)
-
-            self.log_pr(logging.INFO, pr_number, _("Sending review correction prompt to %s (this may take some time)"), self.agent)
-            agent_response = self.invoke_agent_with_prompt(
-                prompt_body=self.load_prompt("review_correction.txt"),
-                context_blocks=context_blocks,
+            loop_index += 1
+            self.run_project_hooks(
+                event="loop_start",
+                pr_number=pr_number,
+                loop_index=loop_index,
+                result="started",
             )
 
-            if agent_response is None:
-                raise AutolandError(_("Could not get response from {agent}").format(agent=self.agent))
+            loop_result = "error"
+            try:
+                self.log_pr(logging.INFO, pr_number, _("Starting to wait for checks completion"))
+                self.wait_for_checks_completion(pr_number)
 
-            # Parse agent response in format "NUMBER|CONTENT"
-            response_parts = agent_response.strip().split('|', 1)
-            response_code = response_parts[0].strip()
-            content = response_parts[1].strip() if len(response_parts) > 1 else ""
+                pr_data = self.fetch_pr_data(pr_number)
+                timeline = self.format_pr_timeline(pr_data)
 
-            if response_code not in ["0", "1"]:
-                msg = _("Received unexpected response from %s") + ": %s"
-                self.logger.warning(msg, self.agent, agent_response.strip())
-                return
+                context_blocks = []
+                if project_instructions:
+                    context_blocks.append(
+                        "IMPORTANT: Follow these project-specific instructions:\n\n"
+                        + project_instructions
+                        + "\n\n--- END OF PROJECT INSTRUCTIONS ---"
+                    )
+                context_blocks.append(timeline)
 
-            # Post agent report as comment
-            if content:
-                self.gh_post_comment(pr_number, content)
-            else:
-                self.log_pr(logging.WARNING, pr_number, _("Agent returned empty content, skipping comment"))
+                self.log_pr(logging.INFO, pr_number, _("Sending review correction prompt to %s (this may take some time)"), self.agent)
+                agent_response = self.invoke_agent_with_prompt(
+                    prompt_body=self.load_prompt("review_correction.txt"),
+                    context_blocks=context_blocks,
+                )
 
-            if response_code == "0":
-                # No corrections needed, proceed with merge
-                self.log_pr(logging.INFO, pr_number, _("Agent indicates no corrections needed. Proceeding with merge"))
-                self.merge_pr(pr_number)
-                return
+                if agent_response is None:
+                    raise AutolandError(_("Could not get response from {agent}").format(agent=self.agent))
 
-            # Corrections were made (response_code == "1"), push changes and continue loop
-            has_changes = self.push_if_needed()
-            if has_changes:
-                self.log_pr(logging.INFO, pr_number, _("Pushed changes"))
-                self.log_pr(logging.INFO, pr_number, _("Waiting %s seconds after push before starting checks completion wait"), self.polling_interval)
-                time.sleep(self.polling_interval)
-            else:
-                self.log_pr(logging.WARNING, pr_number, _("Agent indicated corrections but no changes detected"))
-                # Continue loop anyway to let agent reassess
+                # Parse agent response in format "NUMBER|CONTENT"
+                response_parts = agent_response.strip().split('|', 1)
+                response_code = response_parts[0].strip()
+                content = response_parts[1].strip() if len(response_parts) > 1 else ""
+
+                if response_code not in ["0", "1"]:
+                    loop_result = "unexpected_response"
+                    msg = _("Received unexpected response from %s") + ": %s"
+                    self.logger.warning(msg, self.agent, agent_response.strip())
+                    return
+
+                # Post agent report as comment
+                if content:
+                    self.gh_post_comment(pr_number, content)
+                else:
+                    self.log_pr(logging.WARNING, pr_number, _("Agent returned empty content, skipping comment"))
+
+                if response_code == "0":
+                    # No corrections needed, proceed with merge
+                    loop_result = "merged"
+                    self.log_pr(logging.INFO, pr_number, _("Agent indicates no corrections needed. Proceeding with merge"))
+                    self.merge_pr(pr_number)
+                    return
+
+                # Corrections were made (response_code == "1"), push changes and continue loop
+                has_changes = self.push_if_needed()
+                if has_changes:
+                    loop_result = "pushed"
+                    self.log_pr(logging.INFO, pr_number, _("Pushed changes"))
+                    self.log_pr(logging.INFO, pr_number, _("Waiting %s seconds after push before starting checks completion wait"), self.polling_interval)
+                    time.sleep(self.polling_interval)
+                else:
+                    loop_result = "no_change"
+                    self.log_pr(logging.WARNING, pr_number, _("Agent indicated corrections but no changes detected"))
+                    # Continue loop anyway to let agent reassess
+            finally:
+                self.run_project_hooks(
+                    event="loop_end",
+                    pr_number=pr_number,
+                    loop_index=loop_index,
+                    result=loop_result,
+                )
 
     def execute_watch(self, interval: int = 300) -> None:
         """
@@ -383,6 +418,136 @@ class AutolandService:
             return None
 
         return content
+
+    def load_project_hooks(self) -> Dict:
+        """
+        Load project hook settings from AUTOLAND.hooks.toml.
+        """
+        hooks_path = Path(self.HOOKS_CONFIG_FILE)
+        if not hooks_path.exists():
+            return {"enabled": False, "hooks": [], "path": None}
+
+        try:
+            with hooks_path.open("rb") as file_obj:
+                hooks_config = tomllib.load(file_obj)
+        except (OSError, tomllib.TOMLDecodeError) as error:
+            raise AutolandError(_("Could not read %s: %s") % (str(hooks_path), error)) from error
+
+        if not isinstance(hooks_config, dict):
+            raise AutolandError(_("Invalid hooks setting in %s") % str(hooks_path))
+
+        hooks_enabled = hooks_config.get("hooks_enabled", True)
+        if not isinstance(hooks_enabled, bool):
+            raise AutolandError(_("Invalid hooks setting in %s") % str(hooks_path))
+
+        hooks = hooks_config.get("hooks", [])
+        if not isinstance(hooks, list):
+            raise AutolandError(_("Invalid hooks setting in %s") % str(hooks_path))
+
+        normalized_hooks = []
+        for index, hook in enumerate(hooks, start=1):
+            normalized_hooks.append(self.normalize_project_hook(hook, index, hooks_path))
+
+        return {"enabled": hooks_enabled, "hooks": normalized_hooks, "path": str(hooks_path)}
+
+    def normalize_project_hook(self, hook: Dict, index: int, hooks_path: Path) -> Dict:
+        """
+        Validate and normalize one hook definition.
+        """
+        if not isinstance(hook, dict):
+            raise AutolandError(_("Invalid hooks setting in %s") % str(hooks_path))
+
+        name = hook.get("name", f"hook-{index}")
+        if not isinstance(name, str) or not name.strip():
+            raise AutolandError(_("Invalid hooks setting in %s") % str(hooks_path))
+
+        event = hook.get("event")
+        if event not in self.HOOK_EVENTS:
+            raise AutolandError(_("Invalid hooks setting in %s") % str(hooks_path))
+
+        enabled = hook.get("enabled", True)
+        if not isinstance(enabled, bool):
+            raise AutolandError(_("Invalid hooks setting in %s") % str(hooks_path))
+
+        command = hook.get("command")
+        if not isinstance(command, list) or not command:
+            raise AutolandError(_("Invalid hooks setting in %s") % str(hooks_path))
+        if any(not isinstance(arg, str) or not arg for arg in command):
+            raise AutolandError(_("Invalid hooks setting in %s") % str(hooks_path))
+
+        timeout_sec = hook.get("timeout_sec", self.DEFAULT_HOOK_TIMEOUT_SEC)
+        if not isinstance(timeout_sec, int) or timeout_sec <= 0:
+            raise AutolandError(_("Invalid hooks setting in %s") % str(hooks_path))
+
+        on_error = hook.get("on_error", "continue")
+        if on_error not in self.HOOK_ERROR_POLICIES:
+            raise AutolandError(_("Invalid hooks setting in %s") % str(hooks_path))
+
+        return {
+            "name": name.strip(),
+            "event": event,
+            "enabled": enabled,
+            "command": command,
+            "timeout_sec": timeout_sec,
+            "on_error": on_error,
+        }
+
+    def run_project_hooks(self, event: str, pr_number: int, loop_index: int, result: str) -> None:
+        """
+        Run enabled hooks for a loop lifecycle event.
+        """
+        if not self.project_hooks["enabled"]:
+            return
+
+        hooks = [hook for hook in self.project_hooks["hooks"] if hook["enabled"] and hook["event"] == event]
+        if not hooks:
+            return
+
+        self.log_pr(logging.INFO, pr_number, _("Running %s project hook(s) for %s"), len(hooks), event)
+
+        for hook in hooks:
+            self.run_project_hook(
+                hook=hook,
+                event=event,
+                pr_number=pr_number,
+                loop_index=loop_index,
+                result=result,
+            )
+
+    def run_project_hook(self, hook: Dict, event: str, pr_number: int, loop_index: int, result: str) -> None:
+        """
+        Run one hook command.
+        """
+        command = hook["command"]
+        env = os.environ.copy()
+        env["AUTOLAND_HOOK_EVENT"] = event
+        env["AUTOLAND_HOOK_LOOP_INDEX"] = str(loop_index)
+        env["AUTOLAND_HOOK_RESULT"] = result
+        env["AUTOLAND_HOOK_PR_NUMBER"] = str(pr_number)
+
+        self.log_pr(logging.INFO, pr_number, _("Running project hook '%s'"), hook["name"])
+        try:
+            subprocess.run(
+                command,
+                check=True,
+                capture_output=True,
+                text=True,
+                timeout=hook["timeout_sec"],
+                env=env,
+            )
+        except subprocess.TimeoutExpired as error:
+            self.handle_project_hook_error(hook, pr_number, _("Hook '%s' timed out"), error)
+        except subprocess.CalledProcessError as error:
+            self.handle_project_hook_error(hook, pr_number, _("Hook '%s' failed"), error)
+
+    def handle_project_hook_error(self, hook: Dict, pr_number: int, message: str, error: Exception) -> None:
+        """
+        Handle hook execution error based on on_error policy.
+        """
+        if hook["on_error"] == "abort":
+            raise AutolandError(message % hook["name"]) from error
+
+        self.log_pr(logging.WARNING, pr_number, message + _(" (ignored)"), hook["name"])
 
     def merge_comments(self, issue_comments: List[Dict], review_comments: List[Dict]) -> List[Dict]:
         """

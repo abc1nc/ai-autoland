@@ -7,7 +7,7 @@ msgid ""
 msgstr ""
 "Project-Id-Version: PACKAGE VERSION\n"
 "Report-Msgid-Bugs-To: \n"
-"POT-Creation-Date: 2025-12-04 20:33+0900\n"
+"POT-Creation-Date: 2026-02-17 20:36+0900\n"
 "PO-Revision-Date: 2025-11-23 22:08+0900\n"
 "Last-Translator: dev <EMAIL@ADDRESS>\n"
 "Language: ja\n"
@@ -16,7 +16,10 @@ msgstr ""
 "MIME-Version: 1.0\n"
 "Content-Type: text/plain; charset=utf-8\n"
 "Content-Transfer-Encoding: 8bit\n"
-"Generated-By: Babel 2.17.0\n"
+"Generated-By: Babel 2.18.0\n"
+
+msgid " (ignored)"
+msgstr "（無視して続行）"
 
 msgid "Agent indicated corrections but no changes detected"
 msgstr "エージェントが修正を示しましたが変更が検出されませんでした"
@@ -60,11 +63,26 @@ msgstr "PRの範囲外の問題に対するGitHub issue作成を有効/無効に
 msgid "Executed merge process"
 msgstr "マージ処理を実行しました"
 
+#, python-format
+msgid "Hook '%s' failed"
+msgstr "フック '%s' の実行に失敗しました"
+
+#, python-format
+msgid "Hook '%s' timed out"
+msgstr "フック '%s' がタイムアウトしました"
+
 msgid "Interval in seconds between PR processing attempts."
 msgstr "PR処理試行の間隔(秒)。"
 
+#, python-format
+msgid "Invalid hooks setting in %s"
+msgstr "%s のフック設定が不正です"
+
 msgid "Language used by coding agents (e.g., ja_JP, en_GB). Defaults to OS settings if omitted."
 msgstr "コーディングエージェントが使う言語 (例: ja_JP, en_GB)。省略時は OS の設定に従う。"
+
+msgid "Loaded hook settings from AUTOLAND.hooks.toml"
+msgstr "AUTOLAND.hooks.toml からフック設定を読み込みました"
 
 msgid "Loaded project instructions from AUTOLAND.md"
 msgstr "AUTOLAND.md からプロジェクト指示を読み込みました"
@@ -78,6 +96,9 @@ msgstr "GitHub Actions 完了を確認するポーリング間隔(秒)。"
 msgid "Posted report comment"
 msgstr "レポートコメントを投稿しました"
 
+msgid "Project hooks are disabled in AUTOLAND.hooks.toml"
+msgstr "AUTOLAND.hooks.toml でプロジェクトフックが無効化されています"
+
 msgid "Prompt file not found"
 msgstr "プロンプトファイルが見つかりません"
 
@@ -87,6 +108,14 @@ msgstr "変更を push しました"
 #, python-format
 msgid "Received unexpected response from %s"
 msgstr "%s から想定外の応答を受信しました"
+
+#, python-format
+msgid "Running %s project hook(s) for %s"
+msgstr "%s 個のプロジェクトフックを %s に対して実行します"
+
+#, python-format
+msgid "Running project hook '%s'"
+msgstr "プロジェクトフック '%s' を実行します"
 
 #, python-format
 msgid "Sending review correction prompt to %s (this may take some time)"
@@ -119,4 +148,3 @@ msgstr "%s秒後に次のPRを検索します。"
 
 msgid "git push was rejected"
 msgstr "git push が拒否されました"
-
