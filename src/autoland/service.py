@@ -662,3 +662,21 @@ class AutolandService:
             "--squash",
         ], check=True)
         self.log_pr(logging.INFO, pr_number, _("Executed merge process"))
+
+        self.checkout_main_branch()
+
+    def checkout_main_branch(self) -> None:
+        """
+        Switch back to the main branch and pull latest changes.
+        """
+        subprocess.run(
+            ["git", "checkout", "main"],
+            check=True, capture_output=True, text=True,
+        )
+        self.logger.info(_("Switched to main branch"))
+
+        subprocess.run(
+            ["git", "pull"],
+            check=True, capture_output=True, text=True,
+        )
+        self.logger.info(_("Pulled latest changes"))

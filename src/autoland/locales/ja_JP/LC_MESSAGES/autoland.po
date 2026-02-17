@@ -81,6 +81,9 @@ msgstr "レポートコメントを投稿しました"
 msgid "Prompt file not found"
 msgstr "プロンプトファイルが見つかりません"
 
+msgid "Pulled latest changes"
+msgstr "最新の変更を pull しました"
+
 msgid "Pushed changes"
 msgstr "変更を push しました"
 
@@ -97,6 +100,9 @@ msgstr "対象リポジトリを指定する (例: owner/repo)。"
 
 msgid "Starting to wait for checks completion"
 msgstr "checks 完了待ちを開始します"
+
+msgid "Switched to main branch"
+msgstr "main ブランチに切り替えました"
 
 msgid "Too many consecutive failures. Manual intervention required."
 msgstr "連続失敗回数が上限に達しました。手動での対応が必要です。"
